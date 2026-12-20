@@ -1,0 +1,11 @@
+# PathMNIST manuscript figures
+
+Regenerate the figures with `python make_strength_figures.py` in an environment with NumPy and Matplotlib. The script reads the actual training logs, per-seed test metrics, and transformation settings from `results_strength/`. The examples use `figure_test_patches.npz` or can be regenerated directly from the official PathMNIST archive using `--data pathmnist.npz`. The excerpt preserves the original pixels, labels, and zero-based test indices. The selection rule is the first official test patch in each of three specified tissue classes (labels 3, 7, 8). No scores or visual attractiveness inform selection. Source images are 28 × 28 pixels from the [MedMNIST release](https://github.com/MedMNIST/MedMNIST) under CC BY 4.0. The exports use nearest-neighbor display of the patch pixels.
+
+## English captions
+
+**Perturbation examples** (`figures_strength/perturbation_examples.pdf`, full width). Original PathMNIST test patches and the image transformations used at evaluation. Each row follows one patch. A and B are the two fixed RGB transformation directions used at each affine severity. Gamma uses the same exponent across all three channels, with exponents below and above one corresponding to brighter and darker output, respectively. Display enlargement preserves the 28 × 28 pixel grid.
+
+**Strength comparison** (`figures_strength/strength_comparison.pdf`, full width). Test macro-F1 and accuracy for the three augmentation strengths. Hollow markers and error bars show the mean ± sample standard deviation across three paired training seeds. Small markers show individual seed scores. Each shifted score averages two transformations of the same 7,180 test patches. Gamma was evaluated as an exploratory follow-up and is displayed apart from the affine severity sequence.
+
+**Training loss** (`figures_strength/training_loss.pdf`, single column or supplement). Mean training cross-entropy at each epoch for the three training conditions. Thin lines show individual seeds. During training, each augmented model encounters its own perturbed inputs, so the curves describe optimization within each experimental arm. They do not represent validation or test performance.

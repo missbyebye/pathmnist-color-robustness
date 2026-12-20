@@ -1,10 +1,14 @@
 __pycache__/
+.DS_Store
+.ipynb_checkpoints/
 *.py[cod]
 .venv/
 .env
 .env.*
 *.npz
+!/figure_test_patches.npz
 *.pt
 *.pth
 /sanity/
+/runs/
 /results/reproduction/

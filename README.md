@@ -1,26 +1,45 @@
-# PathMNIST color robustness experiment
+# PathMNIST color robustness
 
-The comparison estimates the effect of training-time RGB augmentation on original and synthetically shifted patches. Both arms use the same fixed stratified training subset, model, training order within each paired seed, and optimizer. Results describe the held-out PathMNIST test patches and two predefined synthetic shift directions. The shifts approximate color variation without modeling a particular laboratory's staining process.
+This study compares three training-time RGB augmentation strengths on original PathMNIST patches, two severities of affine RGB perturbation, and a test-only nonlinear gamma perturbation. All three arms use the same stratified training subset, architecture, optimizer, and training order within each paired seed.
 
-## Reproduce
+## Latest results
 
-Python 3.12 with NumPy and CUDA-enabled PyTorch is sufficient. The AutoDL run uses PyTorch 2.5.1+cu124. Get the 28 × 28 PathMNIST archive from the [official MedMNIST Zenodo release](https://zenodo.org/records/10519652/files/pathmnist.npz?download=1). The entry point checks the archive against the published MD5. Run from the project directory using fresh output paths.
+Test macro-F1 (%), mean ± sample standard deviation over three paired seeds.
+
+| Test condition | No augmentation | Half strength | Original strength |
+| --- | ---: | ---: | ---: |
+| Original | 62.67 ± 1.38 | 63.92 ± 2.74 | 52.14 ± 3.33 |
+| Mild affine RGB | 19.82 ± 2.72 | 61.95 ± 2.26 | 52.28 ± 3.92 |
+| Moderate affine RGB | 6.19 ± 2.83 | 49.81 ± 8.96 | 51.85 ± 4.93 |
+| Nonlinear gamma | 51.02 ± 3.98 | 48.43 ± 1.08 | 45.71 ± 2.64 |
+
+Half-strength augmentation achieved the highest mean on the original and mildly shifted patches. At moderate severity, the original strength had the higher mean and the ordering varied by seed. Both augmentation arms scored below the baseline on the gamma test. These are descriptive results for three paired seeds and synthetic perturbations on a fixed test set.
+
+[Full summary including accuracy](results_strength/summary.csv) · [Per-seed scores](results_strength/per_seed.csv) · [Paired effects](results_strength/paired_effects.csv) · [Run configuration](results_strength/config.json).
+
+## Reproduce the three-strength experiment
+
+The formal run used Python 3.12.3, NumPy 2.1.3 and PyTorch 2.5.1+cu124. Download the 28 × 28 PathMNIST archive from the [official MedMNIST Zenodo release](https://zenodo.org/records/10519652/files/pathmnist.npz?download=1). The entry point checks the archive against the published MD5. Use fresh output paths for each run.
 
 ```sh
 python -m pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu124
-python experiment.py --data pathmnist.npz --output sanity --train-size 1000 --seeds 11 --epochs 1
-python experiment.py --data pathmnist.npz --output results/reproduction
+python experiment_strength.py --data pathmnist.npz --output runs/sanity \
+  --train-size 1000 --seeds 11 --epochs 1 --weak-arm --gamma-test
+python experiment_strength.py --data pathmnist.npz --output runs/strength \
+  --weak-arm --gamma-test --save-weights
 ```
 
-On the AutoDL instance used for this study, use `/root/miniconda3/bin/python` and `--data ../pathmnist.npz` from the project directory. The archive is kept outside the repository. The example installation command is for a fresh environment. The existing AutoDL environment already has the dependencies.
+On the original AutoDL instance, the dependencies are already installed. Run from `/root/autodl-tmp/pathmnist-color-robustness` with `/root/miniconda3/bin/python` and `--data ../pathmnist.npz`. The full dataset and model checkpoints are excluded by `.gitignore`. The reproduction command writes nine final state dictionaries to `runs/strength/weights/`. The original run's checkpoints are under `results_strength/weights/` in the synced workspaces.
 
 The formal protocol uses 10,000 training patches, three paired training seeds (11, 22, 33), a fixed subset seed (2026), 20 epochs, batch size 256, AdamW with learning rate 0.001 and weight decay 0.01. The CNN uses three 3 × 3 convolutions with 32, 64, and 128 output channels, batch normalization and ReLU, with 2 × 2 max pooling after the first two blocks. Global average pooling and a linear layer produce nine logits. The final epoch is evaluated on the complete official validation and test partitions. The validation score is descriptive and does not select a checkpoint.
 
-The treatment samples gains independently from uniform [0.80, 1.20] and offsets independently from uniform [−0.055, 0.055] for each image and RGB channel, then clamps pixels to [0, 1]. At test time, each shifted condition evaluates two fixed RGB palettes on the same 7,180 unique patches. Mild uses half of the gain deviation from 1 and half of the offset used for moderate. Exact palettes are stored in `config.json`. The score for a shifted condition averages the two palette-specific scores. Each palette contributes one confusion matrix and uses the same labels.
+The original-strength arm samples per-image, per-channel gains from uniform [0.80, 1.20] and offsets from uniform [−0.055, 0.055]. The half-strength arm uses [0.90, 1.10] and [−0.0275, 0.0275]. Both clamp pixels to [0, 1]. At test time, each affine severity uses two fixed RGB palettes on the same 7,180 test patches. Mild uses half of the deviation from the identity used for moderate. The nonlinear shift applies `x ** gamma` with exponents 2/3 and 1.5 shared across channels. Each shifted score averages the two transformation-specific scores.
 
 The script writes the selected training indices, configuration, per-run logs and confusion matrices, a CSV of per-seed scores, and aggregate and paired-effect CSVs. A positive drop reduction means augmentation reduced the clean-to-shift performance drop. Standard deviations are sample standard deviations across three seeds. They describe run-to-run variation on a fixed dataset.
 
-## Completed run
+## Earlier two-arm experiments
+
+`experiment.py` and `experiment_gamma.py` reproduce the earlier runs recorded in `results/` and `results_gamma_ckpt/`, respectively. Their exact source versions are preserved for provenance. Start with `experiment_strength.py` for the latest study.
 
 All six formal AutoDL training runs completed. The scores in [results/summary.csv](results/summary.csv) and paired differences in [results/paired_effects.csv](results/paired_effects.csv) were recomputed independently from the saved confusion matrices. Each palette had 7,180 test patches, and the saved configuration fingerprint matched the local training script.
 
@@ -51,15 +70,24 @@ The command writes checkpoints to `gamma_reproduction/weights/`. Load a checkpoi
 
 Color augmentation reduced the clean-to-gamma macro-F1 drop by 5.22 ± 2.34 percentage points, while absolute gamma macro-F1 remained lower for the augmented model. Thus the absolute advantage under the original affine RGB shifts did not extend to the tested gamma shifts. All 18 original per-seed rows matched the rerun exactly. All six state dictionaries loaded successfully, and re-evaluation from the first checkpoint reproduced its stored gamma confusion matrices and metrics. See [gamma summary](results_gamma_ckpt/summary.csv) and [paired effects](results_gamma_ckpt/paired_effects.csv).
 
-## Reproduce the category analysis and paper figure
+## Regenerate figures and class-level results
 
-Run these commands from the repository directory using the saved results. The analysis and plot run on CPU and use the included confusion matrices and summary CSV.
+These commands use CPU and the included results. The latest figures can be regenerated without downloading the full dataset. `figure_test_patches.npz` contains three 28 × 28 examples from the official test set. See [figure captions and data provenance](FIGURE_NOTES.md).
 
 ```sh
+python -m pip install numpy==2.1.3 matplotlib==3.11.2
+python make_strength_figures.py
+
+# Optional two-arm analysis and original figure
 python analyze_class_f1.py
-python -m pip install matplotlib==3.11.2
 python plot_robustness.py
 ```
+
+| Latest figure | Contents |
+| --- | --- |
+| [Perturbation examples](figures_strength/perturbation_examples.pdf) | The same three real patches under all test transformations |
+| [Strength comparison](figures_strength/strength_comparison.pdf) | Macro-F1 and accuracy, with individual seeds and mean ± SD |
+| [Training loss](figures_strength/training_loss.pdf) | Epoch cross-entropy for each arm and seed |
 
 [`class_f1.csv`](class_f1.csv) contains one row per condition and class, using the [official PathMNIST label mapping](https://github.com/MedMNIST/MedMNIST/blob/main/medmnist/info.py). Class F1 is calculated separately for each transformation, then averaged within each seed and arm. The paired difference is augmented minus baseline in percentage points. The CSV also reports patch counts, the sample standard deviation of the paired differences, and the number of seeds favoring augmentation. `plot_robustness.py` reads `results_gamma_ckpt/summary.csv` and writes `robustness.pdf` to the repository root.
 
