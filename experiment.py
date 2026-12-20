@@ -1,0 +1,235 @@
+"""Paired PathMNIST color augmentation experiment."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+import platform
+import statistics
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+
+
+EXPECTED_MD5 = "a8b06965200029087d5bd730944a56c1"
+NUM_CLASSES = 9
+ARMS = ("baseline", "color_aug")
+CONDITIONS = ("clean", "mild", "moderate")
+SHIFT_GAINS = ((1.16, 0.90, 0.84), (0.84, 0.94, 1.16))
+SHIFT_OFFSETS = ((0.035, -0.025, -0.040), (-0.035, -0.015, 0.040))
+SEVERITY = {"mild": 0.5, "moderate": 1.0}
+
+
+def stratified_subset(labels, size, seed):
+    rng = np.random.default_rng(seed)
+    counts = np.bincount(labels, minlength=NUM_CLASSES)
+    quotas = counts * (size / len(labels))
+    allocation = quotas.astype(int)
+    by_remainder = np.argsort(-(quotas - allocation), kind="stable")
+    allocation[by_remainder[:size - allocation.sum()]] += 1
+    return np.sort(np.concatenate([
+        rng.choice(np.flatnonzero(labels == label), allocation[label], replace=False)
+        for label in range(NUM_CLASSES)
+    ]))
+
+
+def images_to_device(images, device):
+    return torch.from_numpy(images).permute(0, 3, 1, 2).contiguous().to(device)
+
+
+def model_for(device):
+    return nn.Sequential(
+        nn.Conv2d(3, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(),
+        nn.MaxPool2d(2),
+        nn.Conv2d(32, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(),
+        nn.MaxPool2d(2),
+        nn.Conv2d(64, 128, 3, padding=1), nn.BatchNorm2d(128), nn.ReLU(),
+        nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(128, NUM_CLASSES),
+    ).to(device)
+
+
+def augment(images, rng):
+    shape = (len(images), 3, 1, 1)
+    gains = 0.80 + 0.40 * torch.rand(shape, generator=rng, device=images.device)
+    offsets = -0.055 + 0.110 * torch.rand(shape, generator=rng, device=images.device)
+    return (images * gains + offsets).clamp(0, 1)
+
+
+@torch.inference_mode()
+def evaluate(model, images, labels, batch_size, severity=0.0):
+    model.eval()
+    confusions = []
+    palettes = list(zip(SHIFT_GAINS, SHIFT_OFFSETS)) if severity else [
+        ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))
+    ]
+    for gains, offsets in palettes:
+        gain = 1 + severity * (torch.tensor(gains, device=images.device) - 1)
+        offset = severity * torch.tensor(offsets, device=images.device)
+        predictions = []
+        for batch in images.split(batch_size):
+            x = batch.float().div_(255)
+            x = (x * gain[None, :, None, None] + offset[None, :, None, None]).clamp_(0, 1)
+            predictions.append(model(x).argmax(1))
+        pairs = labels * NUM_CLASSES + torch.cat(predictions)
+        confusion = torch.bincount(
+            pairs.cpu(), minlength=NUM_CLASSES ** 2
+        ).reshape(NUM_CLASSES, NUM_CLASSES).numpy()
+        confusions.append(confusion)
+    scores = []
+    for cm in confusions:
+        tp = cm.diagonal()
+        totals = cm.sum(axis=0) + cm.sum(axis=1)
+        f1 = np.divide(2 * tp, totals, where=totals > 0,
+                       out=np.zeros(NUM_CLASSES, dtype=float)).mean()
+        scores.append((tp.sum() / cm.sum(), f1))
+    accuracy, macro_f1 = np.mean(scores, axis=0)
+    return {"accuracy": float(accuracy), "macro_f1": float(macro_f1),
+            "n_images": len(labels), "n_palettes": len(palettes),
+            "confusions": [cm.tolist() for cm in confusions]}
+
+
+def write_csv(path, rows):
+    with path.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def train_pair(args, seed, data, device, output):
+    train_images, train_labels, val_images, val_labels, test_images, test_labels = data
+    runs = []
+    for arm in ARMS:
+        torch.manual_seed(seed)
+        order_rng = torch.Generator().manual_seed(seed)
+        color_rng = torch.Generator(device=device).manual_seed(seed + 10000)
+        model = model_for(device)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+        epoch_log = []
+        start = time.perf_counter()
+        for epoch in range(1, args.epochs + 1):
+            model.train()
+            losses = []
+            permutation = torch.randperm(len(train_labels), generator=order_rng).to(device)
+            for indices in permutation.split(args.batch_size):
+                images = train_images[indices].float().div_(255)
+                if arm == "color_aug":
+                    images = augment(images, color_rng)
+                optimizer.zero_grad(set_to_none=True)
+                loss = nn.functional.cross_entropy(model(images), train_labels[indices])
+                loss.backward()
+                optimizer.step()
+                losses.append(loss.detach() * len(indices))
+            mean_loss = torch.stack(losses).sum().item() / len(train_labels)
+            epoch_log.append({"epoch": epoch, "train_loss": mean_loss})
+            if epoch == 1 or epoch == args.epochs or epoch % 5 == 0:
+                print(f"seed={seed} {arm} epoch={epoch}/{args.epochs} loss={mean_loss:.4f}", flush=True)
+
+        validation = evaluate(model, val_images, val_labels, args.batch_size)
+        tests = {condition: evaluate(model, test_images, test_labels, args.batch_size,
+                                     SEVERITY.get(condition, 0.0))
+                 for condition in CONDITIONS}
+        record = {"seed": seed, "arm": arm, "train_size": len(train_labels),
+                  "elapsed_seconds": round(time.perf_counter() - start, 3),
+                  "epochs": epoch_log, "validation": validation, "tests": tests}
+        (output / f"{arm}_seed_{seed}.json").write_text(json.dumps(record, indent=2) + "\n")
+        print(f"seed={seed} {arm} " + " ".join(
+            f"{name}:F1={result['macro_f1']:.4f}" for name, result in tests.items()), flush=True)
+        runs.append(record)
+    return runs
+
+
+def summarize(output, runs, seeds):
+    lookup = {(run["seed"], run["arm"]): run["tests"] for run in runs}
+    rows, summary, effects = [], [], []
+    for run in runs:
+        for condition, result in run["tests"].items():
+            rows.append({"seed": run["seed"], "arm": run["arm"], "condition": condition,
+                         **{key: value for key, value in result.items() if key != "confusions"}})
+    write_csv(output / "per_seed.csv", rows)
+    for condition in CONDITIONS:
+        for metric in ("macro_f1", "accuracy"):
+            def scores(arm, name):
+                return [lookup[seed, arm][name][metric] for seed in seeds]
+
+            baseline = scores("baseline", condition)
+            augmented = scores("color_aug", condition)
+            for arm, values in zip(ARMS, (baseline, augmented)):
+                summary.append({"condition": condition, "metric": metric, "arm": arm,
+                                **descriptive_stats(values)})
+            effects.append({"condition": condition, "metric": metric, "effect": "aug_minus_baseline",
+                            **descriptive_stats([a - b for a, b in zip(augmented, baseline)])})
+            if condition != "clean":
+                baseline_clean, augmented_clean = (scores(arm, "clean") for arm in ARMS)
+                effects.append({
+                    "condition": condition, "metric": metric,
+                    "effect": "baseline_drop_minus_aug_drop",
+                    **descriptive_stats([
+                        (bc - b) - (ac - a) for bc, b, ac, a in
+                        zip(baseline_clean, baseline, augmented_clean, augmented)
+                    ]),
+                })
+    write_csv(output / "summary.csv", summary)
+    write_csv(output / "paired_effects.csv", effects)
+
+
+def descriptive_stats(values):
+    return {"n_seeds": len(values), "mean": statistics.mean(values),
+            "sample_sd": statistics.stdev(values) if len(values) > 1 else ""}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--train-size", type=int, default=10000)
+    parser.add_argument("--subset-seed", type=int, default=2026)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[11, 22, 33])
+    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--lr", type=float, default=0.001)
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    args = parser.parse_args()
+    if not 9 <= args.train_size <= 89996 or min(args.epochs, args.batch_size, args.lr) <= 0:
+        parser.error("invalid training size, epochs, batch size or learning rate")
+    if len(set(args.seeds)) != len(args.seeds):
+        parser.error("seeds must be unique")
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
+    device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is unavailable; use --device cpu for local checks")
+    with args.data.open("rb") as stream:
+        data_md5 = hashlib.file_digest(stream, "md5").hexdigest()
+    if data_md5 != EXPECTED_MD5:
+        parser.error("dataset does not match the official PathMNIST 28×28 archive")
+    args.output.mkdir(parents=True, exist_ok=False)
+    with np.load(args.data, allow_pickle=False) as archive:
+        labels = archive["train_labels"].ravel()
+        indices = stratified_subset(labels, args.train_size, args.subset_seed)
+        np.save(args.output / "train_indices.npy", indices)
+        data = [images_to_device(archive["train_images"][indices], device),
+                torch.as_tensor(labels[indices], device=device, dtype=torch.long)]
+        for split in ("val", "test"):
+            data.extend((images_to_device(archive[f"{split}_images"], device),
+                         torch.as_tensor(archive[f"{split}_labels"].ravel(),
+                                         device=device, dtype=torch.long)))
+    config = {"train_size": args.train_size, "subset_seed": args.subset_seed,
+              "seeds": args.seeds, "epochs": args.epochs, "batch_size": args.batch_size,
+              "lr": args.lr, "weight_decay": 0.01, "data_md5": data_md5,
+              "severity": SEVERITY, "shift_gains": SHIFT_GAINS, "shift_offsets": SHIFT_OFFSETS,
+              "python": platform.python_version(), "torch": torch.__version__,
+              "numpy": np.__version__, "cuda": torch.version.cuda,
+              "device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu",
+              "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    runs = []
+    for seed in args.seeds:
+        runs.extend(train_pair(args, seed, data, device, args.output))
+    summarize(args.output, runs, args.seeds)
+
+
+if __name__ == "__main__":
+    main()

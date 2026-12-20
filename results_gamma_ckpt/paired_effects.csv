@@ -1,0 +1,15 @@
+condition,metric,effect,n_seeds,mean,sample_sd
+clean,macro_f1,aug_minus_baseline,3,-0.1053467231922751,0.04702869527394925
+clean,accuracy,aug_minus_baseline,3,-0.08602599814298977,0.030150656815193053
+mild,macro_f1,aug_minus_baseline,3,0.3246126428963125,0.06563820289874507
+mild,macro_f1,baseline_drop_minus_aug_drop,3,0.4299593660885876,0.025196772571688817
+mild,accuracy,aug_minus_baseline,3,0.3716341689879294,0.01640742022116513
+mild,accuracy,baseline_drop_minus_aug_drop,3,0.45766016713091917,0.0245484155917247
+moderate,macro_f1,aug_minus_baseline,3,0.45660336661465195,0.07456396531336346
+moderate,macro_f1,baseline_drop_minus_aug_drop,3,0.5619500898069271,0.036107095231406906
+moderate,accuracy,aug_minus_baseline,3,0.489113277623027,0.0364535749190788
+moderate,accuracy,baseline_drop_minus_aug_drop,3,0.5751392757660168,0.02708430258121745
+gamma,macro_f1,aug_minus_baseline,3,-0.05318781010432531,0.030346267966196855
+gamma,macro_f1,baseline_drop_minus_aug_drop,3,0.05215891308794979,0.023439284473419315
+gamma,accuracy,aug_minus_baseline,3,-0.05429433611884863,0.0015166570310046284
+gamma,accuracy,baseline_drop_minus_aug_drop,3,0.03173166202414113,0.029903477834829623
