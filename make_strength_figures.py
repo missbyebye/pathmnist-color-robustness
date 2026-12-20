@@ -70,36 +70,43 @@ def patch_panel(patches, config):
     return fig
 
 
-def performance_panel(results):
+def load_scores(results):
     with (results / "per_seed.csv").open(newline="") as handle:
-        values = {(row["condition"], row["arm"], int(row["seed"])): row
-                  for row in csv.DictReader(handle)}
-    figure, axes = plt.subplots(1, 2, figsize=(6.9, 2.7), sharey=True, layout="constrained")
+        return {(row["condition"], row["arm"], int(row["seed"])): row
+                for row in csv.DictReader(handle)}
+
+
+def draw_performance(ax, values, metric, title, ylim=(0, 82)):
     positions = np.array([0, 1, 2, 3.30])
+    for group, (arm, label, color, marker, _) in enumerate(ARMS):
+        points = np.array([[100 * float(values[c, arm, seed][metric]) for seed in SEEDS]
+                           for c in CONDITIONS])
+        positions_arm = positions + (group - 1) * 0.22
+        for seed_index, displacement in enumerate((-0.056, 0.0, 0.056)):
+            ax.scatter(positions_arm + displacement, points[:, seed_index], marker=marker,
+                       s=9, color=color, alpha=0.43, linewidths=0)
+        ax.errorbar(positions_arm, points.mean(axis=1), points.std(axis=1, ddof=1),
+                    fmt=marker, color=color, markerfacecolor="white", markersize=4.5,
+                    linewidth=1.15, capsize=2, label=label)
+    ax.axvline(2.64, linestyle=":", linewidth=0.8, color="#82909D")
+    ax.set(title=title, xlim=(-0.42, 3.72), ylim=ylim, yticks=range(0, ylim[1] + 1, 20))
+    ax.set_xticks(positions, ("Original", "Mild RGB", "Moderate\nRGB", "Gamma"))
+    ax.grid(axis="y", color="#DDE3EA", linewidth=0.65)
+
+
+def performance_panel(results):
+    values = load_scores(results)
+    figure, axes = plt.subplots(1, 2, figsize=(6.9, 2.7), sharey=True, layout="constrained")
     for ax, (metric, title) in zip(axes, (("macro_f1", "(a) Macro-F1"),
                                          ("accuracy", "(b) Accuracy"))):
-        for group, (arm, label, color, marker, _) in enumerate(ARMS):
-            points = np.array([[100 * float(values[c, arm, seed][metric]) for seed in SEEDS]
-                               for c in CONDITIONS])
-            positions_arm = positions + (group - 1) * 0.22
-            for seed_index, displacement in enumerate((-0.056, 0.0, 0.056)):
-                ax.scatter(positions_arm + displacement, points[:, seed_index], marker=marker,
-                           s=9, color=color, alpha=0.43, linewidths=0)
-            ax.errorbar(positions_arm, points.mean(axis=1), points.std(axis=1, ddof=1),
-                        fmt=marker, color=color, markerfacecolor="white", markersize=4.5,
-                        linewidth=1.15, capsize=2, label=label)
-        ax.axvline(2.64, linestyle=":", linewidth=0.8, color="#82909D")
-        ax.set(title=title, xlim=(-0.42, 3.72), ylim=(0, 82), yticks=range(0, 81, 20))
-        ax.set_xticks(positions, ("Original", "Mild RGB", "Moderate\nRGB", "Gamma"))
-        ax.grid(axis="y", color="#DDE3EA", linewidth=0.65)
+        draw_performance(ax, values, metric, title)
     axes[0].set_ylabel("Test score (%)")
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside upper center", ncols=3, frameon=False)
     return figure
 
 
-def loss_panel(results):
-    figure, ax = plt.subplots(figsize=(3.45, 2.4), layout="constrained")
+def draw_loss(ax, results):
     for arm, label, color, marker, style in ARMS:
         histories = [json.loads((results / f"{arm}_seed_{seed}.json").read_text())["epochs"]
                      for seed in SEEDS]
@@ -110,9 +117,15 @@ def loss_panel(results):
             ax.plot(epochs, trajectory, linestyle=style, color=color, lw=0.75, alpha=0.27)
         ax.plot(epochs, loss.mean(axis=0), linestyle=style, color=color, lw=1.35,
                 marker=marker, markevery=4, markersize=3, label=label)
-    ax.set(xlabel="Training epoch", ylabel="Training cross-entropy",
-           xticks=(1, 5, 10, 15, 20), xlim=(0.55, 20.45), ylim=(0, 2.0))
+    ax.set(xlabel="Training epoch", xticks=(1, 5, 10, 15, 20),
+           xlim=(0.55, 20.45), ylim=(0, 2.0))
     ax.grid(axis="y", color="#DDE3EA", linewidth=0.65)
+
+
+def loss_panel(results):
+    figure, ax = plt.subplots(figsize=(3.45, 2.4), layout="constrained")
+    draw_loss(ax, results)
+    ax.set_ylabel("Training cross-entropy")
     ax.legend(loc="upper right", frameon=False, fontsize=7.5)
     return figure
 

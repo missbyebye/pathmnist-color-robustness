@@ -37,9 +37,33 @@ The original-strength arm samples per-image, per-channel gains from uniform [0.8
 
 The script writes the selected training indices, configuration, per-run logs and confusion matrices, a CSV of per-seed scores, and aggregate and paired-effect CSVs. A positive drop reduction means augmentation reduced the clean-to-shift performance drop. Standard deviations are sample standard deviations across three seeds. They describe run-to-run variation on a fixed dataset.
 
+## Independent BloodMNIST experiment
+
+[BloodMNIST](https://github.com/MedMNIST/MedMNIST/blob/main/medmnist/info.py) is an eight-class RGB blood-cell classification task. We use the official 28 × 28 split of 11,959 training, 1,712 validation, and 3,421 test images. The protocol trains separate models on a fixed stratified subset of 10,000 BloodMNIST training patches using the same three augmentation strengths, three paired seeds, and four evaluation conditions. The classifier output and confusion matrices have eight classes. This experiment measures whether the augmentation trade-off recurs on a different microscopy task.
+
+Download the [official BloodMNIST archive](https://zenodo.org/records/10519652/files/bloodmnist.npz?download=1) and run:
+
+```sh
+python experiment_bloodmnist.py --data bloodmnist.npz --output runs/bloodmnist \
+  --weak-arm --gamma-test --save-weights
+```
+
+On the AutoDL instance use `/root/miniconda3/bin/python` and `--data ../bloodmnist.npz`.
+
+| BloodMNIST test condition | No augmentation | Half strength | Original strength |
+| --- | ---: | ---: | ---: |
+| Original | 74.34 ± 5.97 | 72.31 ± 3.56 | 72.39 ± 6.53 |
+| Mild affine RGB | 29.95 ± 10.96 | 68.44 ± 1.16 | 71.41 ± 6.64 |
+| Moderate affine RGB | 8.42 ± 3.17 | 59.26 ± 5.16 | 67.63 ± 8.33 |
+| Nonlinear gamma | 28.64 ± 5.43 | 40.74 ± 1.52 | 45.67 ± 10.41 |
+
+Values are macro-F1 (%) with sample standard deviations over three paired seeds. Both data sets show higher mean macro-F1 after RGB augmentation under affine shifts. The gamma comparison differs by task. On BloodMNIST, half-strength and original-strength augmentation improve absolute gamma macro-F1 by 12.10 and 17.03 percentage points, respectively, versus the unaugmented baseline. On PathMNIST the corresponding paired differences are −2.60 and −5.32 points. This check describes the tested tasks and perturbations.
+
+[BloodMNIST summary](results_bloodmnist/summary.csv) · [Per-seed scores](results_bloodmnist/per_seed.csv) · [Paired effects](results_bloodmnist/paired_effects.csv) · [Configuration](results_bloodmnist/config.json). We recalculated accuracy and macro-F1 from all saved confusion matrices. Nine checkpoints were saved in `results_bloodmnist/weights/` on AutoDL and in the synced local working copy.
+
 ## Earlier two-arm experiments
 
-`experiment.py` and `experiment_gamma.py` reproduce the earlier runs recorded in `results/` and `results_gamma_ckpt/`, respectively. Their exact source versions are preserved for provenance. Start with `experiment_strength.py` for the latest study.
+`experiment.py` and `experiment_gamma.py` reproduce the earlier runs recorded in `results/` and `results_gamma_ckpt/`, respectively. Their exact source versions are preserved for provenance. Start with `experiment_strength.py` for the latest PathMNIST study.
 
 All six formal AutoDL training runs completed. The scores in [results/summary.csv](results/summary.csv) and paired differences in [results/paired_effects.csv](results/paired_effects.csv) were recomputed independently from the saved confusion matrices. Each palette had 7,180 test patches, and the saved configuration fingerprint matched the local training script.
 
@@ -77,6 +101,8 @@ These commands use CPU and the included results. The latest figures can be regen
 ```sh
 python -m pip install numpy==2.1.3 matplotlib==3.11.2
 python make_strength_figures.py
+python plot_cross_dataset.py
+python plot_training_loss_comparison.py
 
 # Optional two-arm analysis and original figure
 python analyze_class_f1.py
@@ -88,6 +114,8 @@ python plot_robustness.py
 | [Perturbation examples](figures_strength/perturbation_examples.pdf) | The same three real patches under all test transformations |
 | [Strength comparison](figures_strength/strength_comparison.pdf) | Macro-F1 and accuracy, with individual seeds and mean ± SD |
 | [Training loss](figures_strength/training_loss.pdf) | Epoch cross-entropy for each arm and seed |
+| [Cross-dataset comparison](figures_strength/cross_dataset_comparison.pdf) | Matched Macro-F1 panels for PathMNIST and BloodMNIST |
+| [Cross-dataset training loss](figures_strength/training_loss_comparison.pdf) | Epoch cross-entropy for each arm and seed on both datasets |
 
 [`class_f1.csv`](class_f1.csv) contains one row per condition and class, using the [official PathMNIST label mapping](https://github.com/MedMNIST/MedMNIST/blob/main/medmnist/info.py). Class F1 is calculated separately for each transformation, then averaged within each seed and arm. The paired difference is augmented minus baseline in percentage points. The CSV also reports patch counts, the sample standard deviation of the paired differences, and the number of seeds favoring augmentation. `plot_robustness.py` reads `results_gamma_ckpt/summary.csv` and writes `robustness.pdf` to the repository root.
 
